@@ -53,7 +53,7 @@ local function showKeySystem()
     box.Size = UDim2.new(1, -20, 0, 35)
     box.Position = UDim2.new(0, 10, 0, 50)
     box.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-    box.PlaceholderText = "أدخل المفتاح من سيرفر الدسكورد..."
+    box.PlaceholderText = "أدخل المفتاح هنا..."
     box.Text = ""
     box.TextColor3 = Color3.fromRGB(255, 255, 255)
     box.Font = Enum.Font.GothamBold
@@ -93,9 +93,11 @@ local function showKeySystem()
             status.TextColor3 = Color3.fromRGB(50, 255, 50)
             task.wait(1)
             gui:Destroy()
+            
+            -- تحميل السكربت مباشرة
             loadMainScript()
         else
-            status.Text = "المفتاح خاطئ! تحقق من الدسكورد."
+            status.Text = "المفتاح خاطئ!"
             box.Text = ""
         end
     end)
@@ -894,7 +896,6 @@ function loadMainScript()
         return true
     end
 
-    -- [تعديل]: إضافة فحص رسالة عدم وجود أموال غير مغسولة
     local function doWashStep(scanData)
         if not State.AutoRun or isAtmHackUiOpen() then return false end
         if not State.AutoWashEnabled and not forceWashNow then return false end
@@ -906,13 +907,19 @@ function loadMainScript()
         local hadDirtyBefore = hasDirtyMoneyGui(preItems)
         log("الانتقال للمغسلة...")
         tpNearPart(washPart, Vector3.new(0, 3, 3.2))
-        local root = getRoot()
+        
+        local root, hum = getRoot()
         if root then root.Anchored = true root.AssemblyLinearVelocity = Vector3.zero end
+        if hum then hum.WalkSpeed = 0 end
+        
         local elapsed = 0
         local washCompletedWithMoney = false
 
         while elapsed < State.MaxWashWaitSeconds do
             if not State.AutoRun or isAtmHackUiOpen() then break end
+            
+            if root then root.Anchored = true end
+            
             interactNear(washPart)
             fireMatchingRemotes(scanData.remotes, Keywords.wash)
             rWait(0.6, 0.8)
@@ -920,13 +927,13 @@ function loadMainScript()
             
             local items = getTextGuiElements()
             
-            -- [الجديد]: إذا ظهرت رسالة "لا تحمل أموالاً غير مغسولة" نلغي الغسيل فوراً
             if hasNoDirtyMoneyWarning(items) then
                 log("رسالة: لا تمتلك أموال غير مغسولة -> العودة للسرقة فوراً.")
                 clearTamperedList()
                 hackedAtmsCount = 0
                 forceWashNow = false
                 if root then root.Anchored = false end
+                if hum then hum.WalkSpeed = 16 end
                 return false
             end
 
@@ -942,6 +949,8 @@ function loadMainScript()
         end
         
         if root then root.Anchored = false end
+        if hum then hum.WalkSpeed = 16 end
+        
         if washCompletedWithMoney then
             clearTamperedList()
             hackedAtmsCount = 0
@@ -976,6 +985,7 @@ function loadMainScript()
                 nextAtmIndex = (idx % totalAtms) + 1
             elseif isRecentlyTampered(atmPart) then
                 log("الصرافة (" .. idx .. "/" .. totalAtms .. ") تم العبث بها سابقاً.")
+                nextAtmIndex = (idx % totalAtms) + 1
             else
                 log("التوجه للصرافة (" .. idx .. "/" .. totalAtms .. ")")
                 tpNearPart(atmPart, Vector3.new(0, 3, 2.5))
@@ -993,10 +1003,10 @@ function loadMainScript()
                 end
                 
                 if isAtmTamperedGui(currItems) or isAtmRobbedGui(currItems) then
-                    log("تم العبث بهذا الصراف مؤخراً أو مسروق.")
+                    log("تم العبث بهذا الصراف مؤخراً أو مسروق -> الانتقال الفوري للصراف التالي.")
                     markAtmTampered(atmPart)
                     nextAtmIndex = (idx % totalAtms) + 1
-                    rWait(0.2, 0.4)
+                    rWait(0.1, 0.2)
                 elseif isAtmHackUiOpen(currItems) then
                     log("تم فتح واجهة الصرافة! جاري الاختراق...")
                     setAtmFreeze(true)
@@ -1005,7 +1015,12 @@ function loadMainScript()
                     while isAtmHackUiOpen() and (tick() - startTime) < 22 do
                         local liveItems = getTextGuiElements()
                         if hasNeedToolWarning(liveItems) then toolReadyFlag = false break end
-                        if isAtmTamperedGui(liveItems) or isAtmRobbedGui(liveItems) then markAtmTampered(atmPart) tamperedDuringHack = true break end
+                        if isAtmTamperedGui(liveItems) or isAtmRobbedGui(liveItems) then 
+                            markAtmTampered(atmPart) 
+                            tamperedDuringHack = true 
+                            log("تحذير العبث ظهر أثناء الاختراق -> الانتقال الفوري للصراف التالي.")
+                            break 
+                        end
                         rWait(0.25, 0.35)
                     end
                     setAtmFreeze(false)
@@ -1013,6 +1028,8 @@ function loadMainScript()
                     if not tamperedDuringHack then
                         hackedAtmsCount += 1
                         log("تم اختراق الصرافة (" .. tostring(hackedAtmsCount) .. "/" .. tostring(State.WashEveryAtms) .. ").")
+                    else
+                        rWait(0.1, 0.2)
                     end
                     if shouldWashNow(getTextGuiElements()) then return true end
                 elseif hasDirtyMoneyGui(currItems) then
@@ -1044,7 +1061,6 @@ function loadMainScript()
                         while State.AutoRun and shouldWashNow(getTextGuiElements()) do
                             local washed = doWashStep(scanData)
                             if washed then break end
-                            -- إذا رجع false بسبب "لا تحمل أموال غير مغسولة" سيكسر الحلقة ويكمل للسرقة
                             if not hasDirtyMoneyGui(getTextGuiElements()) then break end 
                             rWait(0.7, 0.9)
                         end
